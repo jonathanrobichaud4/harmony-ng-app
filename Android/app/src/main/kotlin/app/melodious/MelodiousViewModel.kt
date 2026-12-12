@@ -67,6 +67,7 @@ import app.melodious.protocol.model.SystemStatusSnapshot
 import app.melodious.protocol.model.WizardButtonMapping
 import app.melodious.protocol.model.WizardRoleDraft
 import app.melodious.protocol.rest.CodexHubRestClient
+import app.melodious.protocol.rest.RoutingHubApi
 import app.melodious.protocol.rest.HubApiException
 import app.melodious.protocol.update.GitHubReleaseClient
 import app.melodious.protocol.update.GitHubReleases
@@ -390,7 +391,9 @@ private const val IMAGE_MISS_MS = 60_000L
 
 class MelodiousViewModel(application: Application) : AndroidViewModel(application) {
     private val prefs = HubPrefs(application)
-    private val restClient = CodexHubRestClient()
+    /* Sends each call to the API the active hub speaks: Melodious, or Harmony-NG
+       (HubEndpoint.kind, docs/HARMONY_NG.md). */
+    private val restClient = RoutingHubApi()
 
     /* Activity icons the hub stores (docs/REMOTE_IMAGES.md), decoded once per
        name. A new icon always gets a new name, so a cached image never goes
@@ -522,6 +525,13 @@ class MelodiousViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             hbusClient.stateEvents.collect { digest -> applyHubState(digest.activityId, digest.activityStatus, digest.sleepTimer) }
+        }
+        // Harmony-NG says when its configuration changed (another phone, its web console, a restore).
+        viewModelScope.launch {
+            hbusClient.configChanged.collect {
+                val endpoint = _uiState.value.activeEndpoint ?: return@collect
+                if (_uiState.value.isConnected && !hasUnsavedHubEdits()) runCatching { reloadConfig(endpoint) }
+            }
         }
         // Keep the home-screen widget's cached activities and running state in step with the hub.
         viewModelScope.launch {
@@ -740,9 +750,9 @@ class MelodiousViewModel(application: Application) : AndroidViewModel(applicatio
             )
         }
         return try {
-            val config = restClient.getActivityConfig(endpoint)
-            val endpoint = if (endpoint.hubId.isNotBlank() || endpoint.isSimulated) endpoint
-            else endpoint.copy(hubId = hbusClient.fetchHubId(endpoint).orEmpty())
+            val (found, config) = loadConfigDetectingFirmware(endpoint)
+            val endpoint = if (found.hubId.isNotBlank() || found.isSimulated || found.isHarmonyNg) found
+            else found.copy(hubId = hbusClient.fetchHubId(found).orEmpty())
             val currentActId = runCatching { restClient.getActivityState(endpoint) }.getOrDefault("-1")
             val wasKnown = prefs.savedHubs().any { it.endpoint.isSameHubAs(endpoint) }
             val saved = prefs.rememberHub(endpoint, activate = true)
@@ -774,6 +784,31 @@ class MelodiousViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             }
             false
+        }
+    }
+
+    /**
+     * The hub's configuration, from the API its firmware speaks. A hub saved or typed in as a
+     * Melodious hub that doesn't answer as one (or was given Harmony-NG's port 8089) is asked
+     * whether it runs Harmony-NG, and then used as one.
+     */
+    private suspend fun loadConfigDetectingFirmware(
+        endpoint: HubEndpoint,
+    ): Pair<HubEndpoint, app.melodious.protocol.model.HubConfigSnapshot> {
+        if (endpoint.isHarmonyNg) return endpoint to restClient.getActivityConfig(endpoint)
+        if (endpoint.webUiPort == app.melodious.protocol.harmonyng.HARMONY_NG_PORT) {
+            restClient.detectHarmonyNg(endpoint)?.let { ng ->
+                _uiState.update { it.copy(activeEndpoint = ng) }
+                return ng to restClient.getActivityConfig(ng)
+            }
+        }
+        return try {
+            endpoint to restClient.getActivityConfig(endpoint)
+        } catch (e: Exception) {
+            if (endpoint.isSimulated) throw e
+            val ng = restClient.detectHarmonyNg(endpoint) ?: throw e
+            _uiState.update { it.copy(activeEndpoint = ng) }
+            ng to restClient.getActivityConfig(ng)
         }
     }
 

@@ -235,7 +235,13 @@ public final class HubViewModel: ObservableObject {
     }
 
     @discardableResult
-    public func connect(to endpoint: HubEndpoint) async -> Bool {
+    public func connect(to requested: HubEndpoint) async -> Bool {
+        var endpoint = requested
+        // Harmony-NG's port, typed in or saved before the hub's kind was known.
+        if !endpoint.isHarmonyNg, endpoint.webUiPort == HarmonyNg.port,
+           let ng = await restClient.detectHarmonyNg(endpoint) {
+            endpoint = ng
+        }
         cancelActiveKeyInteraction()
         statePollTask?.cancel()
         hbusClient.disconnect()
@@ -287,6 +293,11 @@ public final class HubViewModel: ObservableObject {
             self.startStatePolling(for: updatedEndpoint)
             return true
         } catch {
+            // Not a Melodious hub: it may run the Harmony-NG firmware.
+            if !endpoint.isHarmonyNg, !endpoint.isSimulated,
+               let ng = await restClient.detectHarmonyNg(endpoint) {
+                return await connect(to: ng)
+            }
             let msg = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             self.connectionStatus = .unreachable(msg)
             self.showBanner(msg, isError: true)

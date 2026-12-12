@@ -21,7 +21,7 @@ const {
   normalizeHost,
   normalizePort,
 } = require("./settings");
-const { discoverHubs, fetchHubId, probeHub } = require("./discovery");
+const { discoverHubs, fetchHubId, probeAnyHub } = require("./discovery");
 const { createSchemeHandler } = require("./scheme");
 const {
   attachSessionSecurity,
@@ -143,6 +143,36 @@ function getWizardDevAvailable() {
     platform: process.platform,
     resourcesPath: process.resourcesPath,
   });
+}
+
+/**
+ * The web console of the active hub when it runs Harmony-NG (`http://host:port/`),
+ * else null. The Melodious shell can't drive that firmware, so the main
+ * window shows the hub's own console instead (docs/HARMONY_NG.md).
+ */
+function activeHarmonyNgConsoleUrl() {
+  const hub = settingsStore?.getActiveHub();
+  if (!hub || hub.kind !== "harmony-ng") return null;
+  const host = hub.host.includes(":") && !hub.host.startsWith("[") ? `[${hub.host}]` : hub.host;
+  return `http://${host}:${hub.port}/`;
+}
+
+function activeHarmonyNgOrigin() {
+  const url = activeHarmonyNgConsoleUrl();
+  return url ? new URL(url).origin : null;
+}
+
+/** Explains why Melodious' own hub update and reinstall don't apply. */
+async function explainHarmonyNgHub() {
+  if (!activeHarmonyNgConsoleUrl()) return false;
+  await showMessage({
+    type: "info",
+    message: "This hub runs Harmony-NG",
+    detail:
+      "Melodious' hub software isn't installed on it. Update Harmony-NG from its own web console " +
+      "(System page), which this window shows for this hub.",
+  });
+  return true;
 }
 
 function openSettingsPage() {
@@ -426,6 +456,7 @@ async function hubKeyOrExplain() {
 /** Update the hub over SSH with the installer's key; explains every outcome in a dialog. */
 async function updateHubFlow(release) {
   if (updatingHub || !release) return { ok: false };
+  if (await explainHarmonyNgHub()) return { ok: false, error: "Harmony-NG hub" };
   const hub = settingsStore.getHub();
   if (!hub) return { ok: false, error: "No hub is set up in this app." };
   const keyPath = await hubKeyOrExplain();
@@ -475,6 +506,7 @@ async function updateHubFlow(release) {
 /** Reinstall or repair the hub's software from a source the user picks, whatever version the hub reports. */
 async function reinstallHubFlow() {
   if (updatingHub) return { ok: false };
+  if (await explainHarmonyNgHub()) return { ok: false, error: "Harmony-NG hub" };
   const hub = settingsStore.getHub();
   if (!hub) {
     await showMessage({ type: "info", message: "No hub is connected", detail: "Connect to your hub first, then try again." });
@@ -677,9 +709,10 @@ function registerIpcHandlers() {
       remembered
         .filter((h) => !onlineAddrs.has(`${h.host}:${h.port}`))
         .map(async (h) => {
-          const probed = await probeHub({
+          const probed = await probeAnyHub({
             host: h.host,
             port: h.port,
+            kind: h.kind || "",
             authHeader: settingsStore.getHubAuthHeader(h),
           });
           if (probed) onlineAddrs.add(`${h.host}:${h.port}`);
@@ -693,11 +726,11 @@ function registerIpcHandlers() {
         .filter((f) => !knownAddrs.has(`${f.host}:${f.port || f.webUiPort || 8080}`))
         .map(async (f) => {
           const port = f.port || f.webUiPort || 8080;
-          const hubId = await fetchHubId({ host: f.host });
+          const hubId = f.hubId || (f.kind === "harmony-ng" ? "" : await fetchHubId({ host: f.host }));
           if (!hubId) return;
           const known = settingsStore.listHubs().find((h) => h.hubId === hubId);
           if (known && (known.host !== f.host || known.port !== port)) {
-            settingsStore.setHub({ host: f.host, port, hubId, id: known.id, activate: false });
+            settingsStore.setHub({ host: f.host, port, hubId, id: known.id, activate: false, kind: f.kind || "" });
             onlineAddrs.add(`${f.host}:${port}`);
           }
         })
@@ -770,14 +803,17 @@ function registerIpcHandlers() {
       }
     }
 
-    const probed = await probeHub({ host, port, authHeader });
+    const probed = await probeAnyHub({ host, port, kind: existing?.kind || "", authHeader });
     if (!probed) {
       return {
         ok: false,
         authRequired: false,
-        error: `Can't reach a Melodious hub at ${host}:${port}.`,
+        error: `Can't reach a Melodious or Harmony-NG hub at ${host}:${port}.`,
       };
     }
+    // A Harmony-NG hub answers on its own port (8089), whatever was typed.
+    const isHarmonyNg = probed.kind === "harmony-ng";
+    if (isHarmonyNg) port = probed.port;
     if (probed.authRequired) {
       return {
         ok: false,
@@ -793,8 +829,8 @@ function registerIpcHandlers() {
 
     // The hub may know its own stable id (hubId). Prefer an explicitly
     // supplied one, else look it up so DHCP moves don't create duplicates.
-    let resolvedHubId = hubId;
-    if (!resolvedHubId) {
+    let resolvedHubId = hubId || probed.hubId || "";
+    if (!resolvedHubId && !isHarmonyNg) {
       resolvedHubId = await fetchHubId({ host, hbusPort: Number(args.hbusPort) || 8088 });
     }
     const hadAnyHub = remembered.length > 0;
@@ -805,8 +841,9 @@ function registerIpcHandlers() {
         port,
         hubId: resolvedHubId,
         id: existing?.id || "",
-        name,
+        name: name || (isHarmonyNg && !existing ? probed.name : ""),
         activate: true,
+        kind: probed.kind || "",
       });
     } catch (err) {
       return { ok: false, authRequired: false, error: err?.message || "Could not remember this hub." };
@@ -1043,6 +1080,7 @@ function createMainWindow() {
 
   attachWindowSecurity({
     win: mainWindow,
+    getExtraOrigin: () => activeHarmonyNgOrigin(),
     openExternal: (url) =>
       E2E && typeof globalThis.__melodiousOpenExternal === "function"
         ? globalThis.__melodiousOpenExternal(url)
@@ -1099,7 +1137,7 @@ app.whenReady().then(() => {
     platform: process.platform,
     getHubVersion: () => {
       const hub = settingsStore.getHub();
-      return hub
+      return hub && !activeHarmonyNgConsoleUrl()
         ? fetchHubVersion({ host: hub.host, port: hub.port, authHeader: settingsStore.getHubAuthHeader() })
         : Promise.resolve(null);
     },
@@ -1123,6 +1161,7 @@ app.whenReady().then(() => {
     getHub: () => settingsStore.getHub(),
     getSavedAuthHeader: (hub) => settingsStore.getHubAuthHeader(hub),
     getPageMode: () => pageMode,
+    getHarmonyNgConsoleUrl: () => (pageMode === "shell" ? activeHarmonyNgConsoleUrl() : null),
     onHubAuthRequired: (info) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("desktop:hub-auth-required", info);

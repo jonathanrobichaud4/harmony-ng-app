@@ -73,7 +73,7 @@ public struct SettingsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(isConnected ? MelodiousTheme.live : MelodiousTheme.warning)
                 Spacer()
-                Text(endpoint.isSimulated ? "SIMULATOR" : (viewModel.hbusConnected ? "HBUS WS :8088" : "HTTP :\(endpoint.webUiPort)"))
+                Text(endpoint.isSimulated ? "SIMULATOR" : (viewModel.hbusConnected ? (endpoint.isHarmonyNg ? "HARMONY-NG WS :\(endpoint.webUiPort)" : "HBUS WS :8088") : "HTTP :\(endpoint.webUiPort)"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(MelodiousTheme.primary)
                     .padding(.horizontal, 8)
@@ -278,7 +278,7 @@ public struct SettingsView: View {
                         Text(hub.name)
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(MelodiousTheme.onSurface)
-                        Text("\(hub.displayAddress) · Melodious v\(hub.melodiousVersion.isEmpty ? "?" : hub.melodiousVersion)")
+                        Text("\(hub.displayAddress) · \(hub.isHarmonyNg ? "Harmony-NG" : "Melodious") v\(hub.melodiousVersion.isEmpty ? "?" : hub.melodiousVersion)")
                             .font(.system(size: 12))
                             .foregroundStyle(MelodiousTheme.onSurfaceVariant)
                     }

@@ -13,6 +13,22 @@ function isAllowedNavigationUrl(rawUrl) {
   }
 }
 
+/**
+ * True when [rawUrl] is on [origin] exactly (`http://host:port`): the web
+ * console of the active Harmony-NG hub, the one other place the main window
+ * may show. Never credentials in the URL, never another scheme.
+ */
+function isSameHttpOrigin(rawUrl, origin) {
+  const s = String(rawUrl ?? "");
+  if (!origin || !s || /[\r\n\u0000\\]/.test(s)) return false;
+  try {
+    const u = new URL(s);
+    return u.protocol === "http:" && !u.username && !u.password && u.origin === origin;
+  } catch {
+    return false;
+  }
+}
+
 function isAllowedExternalUrl(rawUrl) {
   const s = String(rawUrl ?? "");
   if (!s || /[\r\n\u0000\\]/.test(s)) return false;
@@ -35,18 +51,20 @@ function isTrustedIpcSender(event, mainWindow) {
   return isAllowedNavigationUrl(frameUrl);
 }
 
-function attachWindowSecurity({ win, openExternal } = {}) {
+function attachWindowSecurity({ win, openExternal, getExtraOrigin = () => null } = {}) {
   const wc = win.webContents;
+  const allowed = (url) => isAllowedNavigationUrl(url) || isSameHttpOrigin(url, getExtraOrigin());
 
   wc.on("will-prevent-unload", (event) => {
     event.preventDefault();
   });
 
   wc.on("will-navigate", (event, url) => {
-    if (!isAllowedNavigationUrl(url)) {
+    if (!allowed(url)) {
       event.preventDefault();
       return;
     }
+    if (!isAllowedNavigationUrl(url)) return;
     try {
       const parsed = new URL(url);
       if (parsed.pathname.startsWith("/export/")) {
@@ -61,13 +79,13 @@ function attachWindowSecurity({ win, openExternal } = {}) {
   });
 
   wc.on("will-redirect", (event, url) => {
-    if (!isAllowedNavigationUrl(url)) {
+    if (!allowed(url)) {
       event.preventDefault();
     }
   });
 
   wc.on("will-frame-navigate", (event) => {
-    if (!isAllowedNavigationUrl(event.url)) {
+    if (!allowed(event.url)) {
       event.preventDefault();
     }
   });
@@ -111,6 +129,7 @@ module.exports = {
   MAIN_ORIGIN,
   isAllowedNavigationUrl,
   isAllowedExternalUrl,
+  isSameHttpOrigin,
   isTrustedIpcSender,
   attachWindowSecurity,
   attachSessionSecurity,
