@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="NotifButton">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:background">@drawable/notif_button_bg</item>
+        <item name="android:scaleType">center</item>
+        <!-- No tint here: ?android:attr/textColorPrimary resolves dark inside a
+             dark-mode notification on some OEMs, leaving the glyphs unreadable
+             (#476). The vectors take @color/notification_button_icon instead
+             (dark in values/, white in values-night/). -->
+    </style>
+</resources>

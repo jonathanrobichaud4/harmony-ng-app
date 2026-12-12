@@ -1,0 +1,97 @@
+package app.melodious.ui.devices
+
+import app.melodious.protocol.model.DeviceCommand
+import app.melodious.protocol.model.HubDevice
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TransportBadgeTest {
+
+    @Test
+    fun `hub Bluetooth device gets Bluetooth badge label`() {
+        val device = HubDevice(
+            id = "39000020",
+            name = "Nvidia Shield",
+            transport = 64,
+            autoDetectedId = "melodious-bt-39000020",
+        )
+        assertTrue(device.isHubBluetooth)
+        assertFalse(device.isHomeAssistant)
+        assertEquals("Bluetooth", transportBadgeLabel(device))
+    }
+
+    @Test
+    fun `other device transports keep their badge labels`() {
+        assertEquals(
+            "BLE Wake",
+            transportBadgeLabel(
+                HubDevice(id = "1", name = "Switch 2", transport = 64, autoDetectedId = "melodious-switch2-1"),
+            ),
+        )
+        assertEquals(
+            "BLE Wake",
+            transportBadgeLabel(
+                HubDevice(id = "2", name = "Switch 2", transport = 32, autoDetectedId = "melodious-switch2-2"),
+            ),
+        )
+        assertEquals(
+            "Bluetooth",
+            transportBadgeLabel(HubDevice(id = "3", name = "Apple TV", transport = 32)),
+        )
+        assertEquals(
+            "LG webOS",
+            transportBadgeLabel(
+                HubDevice(id = "4", name = "LG TV", transport = 64, autoDetectedId = "melodious-webos-4"),
+            ),
+        )
+        assertEquals(
+            "Home Assistant",
+            transportBadgeLabel(
+                HubDevice(id = "5", name = "Lamp", transport = 64, autoDetectedId = "melodious-ha-5"),
+            ),
+        )
+        assertEquals(
+            "Network",
+            transportBadgeLabel(
+                HubDevice(id = "6", name = "Sony TV", transport = 64, autoDetectedId = "melodious-androidtv-6"),
+            ),
+        )
+        assertEquals(
+            "IR",
+            transportBadgeLabel(HubDevice(id = "7", name = "Receiver", transport = 1)),
+        )
+    }
+
+    @Test
+    fun `stock IP devices get the Network badge, not IR (#324)`() {
+        // A Roku over TCP/IP: Transport 64, or 65 with an IR fallback like a Sony TV.
+        assertEquals("Network", transportBadgeLabel(HubDevice(id = "8", name = "Roku 4", transport = 64)))
+        assertEquals("Network", transportBadgeLabel(HubDevice(id = "9", name = "Roku 4", transport = 65)))
+        // Network control carried on the commands alone.
+        val ipCommands = HubDevice(
+            id = "10",
+            name = "Roku 4",
+            transport = 1,
+            commands = listOf(DeviceCommand(name = "Home", transportType = 64)),
+        )
+        assertTrue(ipCommands.isNetwork)
+        assertEquals("Network", transportBadgeLabel(ipCommands))
+        // IR commands keep an IR device IR; Bluetooth stays Bluetooth.
+        val irCommands = HubDevice(
+            id = "11",
+            name = "Receiver",
+            transport = 1,
+            commands = listOf(DeviceCommand(name = "PowerOn"), DeviceCommand(name = "Mute", transportType = 1)),
+        )
+        assertFalse(irCommands.isNetwork)
+        assertEquals("IR", transportBadgeLabel(irCommands))
+        assertEquals("Bluetooth", transportBadgeLabel(HubDevice(id = "12", name = "Console", transport = 33)))
+        // Home Assistant stays Home Assistant though it is IP.
+        assertEquals(
+            "Home Assistant",
+            transportBadgeLabel(HubDevice(id = "13", name = "Lamp", transport = 64, manufacturer = "Home Assistant")),
+        )
+    }
+}
