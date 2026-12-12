@@ -4,7 +4,7 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import app.melodious.protocol.model.HubEndpoint
-import app.melodious.protocol.rest.CodexHubRestClient
+import app.melodious.protocol.rest.RoutingHubApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
  */
 class PowerOffTileService : TileService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val restClient = CodexHubRestClient()
+    private val restClient = RoutingHubApi()
 
     override fun onStartListening() {
         super.onStartListening()

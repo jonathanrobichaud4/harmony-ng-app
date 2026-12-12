@@ -174,7 +174,8 @@ private fun HubConnectContent(state: MelodiousUiState, viewModel: MelodiousViewM
                         val isActive = state.isConnected && saved?.isSameHubAs(hub) == true
                         ListRow(
                             title = hub.name.ifBlank { "Hub" },
-                            subtitle = hub.host + if (hub.webUiPort != 8080) ":${hub.webUiPort}" else "",
+                            subtitle = hub.host + (if (hub.webUiPort != 8080) ":${hub.webUiPort}" else "") +
+                                (if (hub.isHarmonyNg) " · Harmony-NG" else ""),
                             leading = { IconTile(Icons.Filled.Router, size = 40) },
                             trailing = {
                                 if (isActive) {

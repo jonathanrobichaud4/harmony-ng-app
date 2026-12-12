@@ -1,6 +1,10 @@
 package app.melodious.protocol.discovery
 
+import app.melodious.protocol.harmonyng.HARMONY_NG_PORT
+import app.melodious.protocol.harmonyng.HarmonyNgMdns
+import app.melodious.protocol.harmonyng.HarmonyNgRestClient
 import app.melodious.protocol.model.HubEndpoint
+import app.melodious.protocol.model.HubKind
 import app.melodious.protocol.model.withSavedHubSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -27,7 +31,8 @@ import kotlinx.coroutines.sync.withPermit
 /**
  * Discovers compatible hubs on the local network using:
  * 1. SSDP Multicast (`239.255.255.250:1900`) — stock UPnP discovery responder on `:8088`.
- * 2. Simulator / Emulator & Local HTTP probes (`10.0.2.2:8787`, `10.0.2.2:8080`, `127.0.0.1:8787`)
+ * 2. mDNS (`_harmony-ng._tcp`) for hubs running the Harmony-NG firmware (port 8089).
+ * 3. Simulator / Emulator & Local HTTP probes (`10.0.2.2:8787`, `10.0.2.2:8080`, `127.0.0.1:8787`)
  *    so the Android Emulator connects to `tools/webui-sim` and `tools/hub-emu` out-of-the-box.
  */
 class HubDiscovery(
@@ -85,6 +90,7 @@ class HubDiscovery(
     ): List<HubEndpoint> = withContext(Dispatchers.IO) {
         coroutineScope {
             val ssdpDeferred = async { scanSsdp(ssdpTimeoutMs) }
+            val mdnsDeferred = async { HarmonyNgMdns.browse(ssdpTimeoutMs) }
             val devProbes = DEFAULT_DEV_CANDIDATES.map { candidate ->
                 async { probeForDiscovery(candidate, savedHubs) }
             }
@@ -98,12 +104,33 @@ class HubDiscovery(
             }
 
             val ssdpHosts = ssdpDeferred.await()
+            // A Harmony-NG hub with its Logitech protocol shim on answers SSDP too: try both APIs.
             val ssdpVerified = ssdpHosts.map { endpoint ->
-                async { probeForDiscovery(endpoint, savedHubs) ?: endpoint }
+                async {
+                    probeForDiscovery(endpoint, savedHubs)
+                        ?: probeForDiscovery(endpoint.copy(kind = HubKind.HARMONY_NG, webUiPort = HARMONY_NG_PORT), savedHubs)
+                        ?: endpoint
+                }
             }.awaitAll()
+            val mdnsHubs = mdnsDeferred.await().map { hub ->
+                HubEndpoint(
+                    name = hub.name.ifBlank { "Harmony-NG hub" },
+                    host = hub.host,
+                    webUiPort = hub.port,
+                    hubId = hub.hubId,
+                    firmware = "Harmony-NG ${hub.version}".trim(),
+                    kind = HubKind.HARMONY_NG,
+                ).withSavedHubSettings(savedHubs)
+            }
 
             val results = LinkedHashMap<String, HubEndpoint>()
-            for (ep in devProbes.awaitAll().filterNotNull() + customProbes.awaitAll().filterNotNull() + ssdpVerified + savedProbes.awaitAll().filterNotNull()) {
+            for (ep in devProbes.awaitAll().filterNotNull() + customProbes.awaitAll().filterNotNull() + ssdpVerified + mdnsHubs + savedProbes.awaitAll().filterNotNull()) {
+                // A hub found as Harmony-NG and also through its SSDP shim is one hub: Harmony-NG wins.
+                val sameHost = results.entries.firstOrNull { it.value.host == ep.host && (it.value.isHarmonyNg || ep.isHarmonyNg) }
+                if (sameHost != null) {
+                    if (sameHost.value.isHarmonyNg && !ep.isHarmonyNg) continue
+                    results.remove(sameHost.key)
+                }
                 results["${ep.host}:${ep.webUiPort}"] = ep
             }
 
@@ -130,6 +157,9 @@ class HubDiscovery(
                 semaphore.withPermit {
                     if (isTcpPortOpen(ip, 8080, timeoutMs = 180)) {
                         val candidate = HubEndpoint(name = "Hub ($ip)", host = ip, webUiPort = 8080)
+                        probeForDiscovery(candidate, savedHubs)
+                    } else if (isTcpPortOpen(ip, HARMONY_NG_PORT, timeoutMs = 180)) {
+                        val candidate = HubEndpoint(name = "Hub ($ip)", host = ip, webUiPort = HARMONY_NG_PORT, kind = HubKind.HARMONY_NG)
                         probeForDiscovery(candidate, savedHubs)
                     } else {
                         null
@@ -184,6 +214,7 @@ class HubDiscovery(
     }
 
     private fun probeWithScopedAuth(candidate: HubEndpoint): HubEndpoint? {
+        if (candidate.isHarmonyNg) return probeHarmonyNg(candidate)
         val req = Request.Builder()
             .url("${candidate.baseUrl}/api/system-status")
             .apply {
@@ -204,6 +235,23 @@ class HubDiscovery(
                     firmware = fw.ifBlank { candidate.firmware },
                     isSimulated = isSim,
                 )
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** `GET /health` (no credentials needed) answered by Harmony-NG's `hub_daemon`. */
+    private fun probeHarmonyNg(candidate: HubEndpoint): HubEndpoint? {
+        val req = Request.Builder().url("${candidate.baseUrl}/health").get().build()
+        return try {
+            httpClient.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val json = runCatching { Json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject }.getOrNull()
+                    ?: return null
+                if (!HarmonyNgRestClient.isHarmonyNgHealth(json)) return null
+                val version = json["version"]?.jsonPrimitive?.content.orEmpty()
+                candidate.copy(firmware = "Harmony-NG $version".trim(), isSimulated = false)
             }
         } catch (_: Exception) {
             null

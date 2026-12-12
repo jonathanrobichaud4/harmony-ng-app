@@ -5,7 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
-import app.melodious.protocol.rest.CodexHubRestClient
+import app.melodious.protocol.rest.RoutingHubApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -108,7 +108,7 @@ class RemoteActionReceiver : BroadcastReceiver() {
         const val EXTRA_ACTIVITY_ID = "activityId"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val rest = CodexHubRestClient()
+        private val rest = RoutingHubApi()
 
         fun keyIntent(context: Context, requestCode: Int, deviceId: String, command: String, functionId: Int, activityId: String?): PendingIntent =
             broadcast(context, requestCode, Intent(context, RemoteActionReceiver::class.java).apply {

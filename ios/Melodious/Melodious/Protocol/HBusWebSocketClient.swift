@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Pure wire-frame builder for the Harmony Hub HBus WebSocket protocol (`:8088`).
 public enum HBusFrameBuilder {
@@ -192,6 +195,8 @@ public struct HBusStateDigestEvent: Equatable, Sendable {
 }
 
 /// Direct LAN WebSocket client to the hub's HBus engine (`<hub-ip>:8088`) using `URLSessionWebSocketTask`.
+/// For a Harmony-NG hub it talks to `ws://<hub-ip>:8089/ws` instead (harmony-ng docs/API.md
+/// section 10): held keys as `send_command` press/hold/release, activity changes as state events.
 @MainActor
 public final class HBusWebSocketClient {
     public enum ConnectionState: Equatable, Sendable {
@@ -209,6 +214,7 @@ public final class HBusWebSocketClient {
     private var activeHoldTarget: (deviceId: String, commandName: String)?
     private var requestIdCounter: Int = 100
     private var hubId: String = "0"
+    private var isHarmonyNg = false
 
     public private(set) var connectionState: ConnectionState = .disconnected {
         didSet {
@@ -236,6 +242,11 @@ public final class HBusWebSocketClient {
     public func connect(endpoint: HubEndpoint) {
         disconnect()
         hubId = endpoint.hubId.isEmpty ? "0" : endpoint.hubId
+        isHarmonyNg = endpoint.isHarmonyNg
+        if isHarmonyNg {
+            connectHarmonyNg(endpoint)
+            return
+        }
         if endpoint.isSimulated {
             // tools/webui-sim serves HTTP on :8787; HBus WebSocket is on real/QEMU hubs (:8088)
             connectionState = .disconnected
@@ -259,6 +270,26 @@ public final class HBusWebSocketClient {
         startPingLoop(for: task)
     }
 
+    /// No `Origin` header: Harmony-NG refuses other web sites' origins, and a native client sends none.
+    private func connectHarmonyNg(_ endpoint: HubEndpoint) {
+        guard let url = HarmonyNg.wsURL(for: endpoint) else {
+            connectionState = .error("Invalid Harmony-NG WebSocket URL")
+            return
+        }
+        connectionState = .connecting
+        var request = URLRequest(url: url)
+        if let auth = endpoint.basicAuthHeader, !auth.isEmpty {
+            request.setValue(auth, forHTTPHeaderField: "Authorization")
+        }
+        let task = session.webSocketTask(with: request)
+        self.webSocketTask = task
+        task.resume()
+        // The hub sends its snapshot (with the activity state) as the first frame.
+        connectionState = .connected
+        startReceiveLoop(for: task)
+        startPingLoop(for: task)
+    }
+
     public func disconnect() {
         stopButtonHold()
         receiveTask?.cancel()
@@ -273,6 +304,11 @@ public final class HBusWebSocketClient {
     }
 
     public func requestStateDigest() {
+        if isHarmonyNg {
+            requestIdCounter += 1
+            sendFrame(HarmonyNg.getStateFrame(msgId: requestIdCounter))
+            return
+        }
         let reqId = nextRequestId()
         let frame = HBusFrameBuilder.makeStateDigestFrame(hubId: hubId, requestId: reqId)
         sendFrame(frame)
@@ -305,6 +341,11 @@ public final class HBusWebSocketClient {
     }
 
     private func sendButtonFrame(deviceId: String, commandName: String, status: HBusFrameBuilder.ButtonStatus) {
+        if isHarmonyNg {
+            requestIdCounter += 1
+            sendFrame(HarmonyNg.holdFrame(deviceId: deviceId, command: commandName, status: status.rawValue, msgId: requestIdCounter))
+            return
+        }
         let reqId = nextRequestId()
         let frame = HBusFrameBuilder.makeHoldActionFrame(
             hubId: hubId,
@@ -337,12 +378,12 @@ public final class HBusWebSocketClient {
                     guard let self = self, self.webSocketTask === task else { break }
                     switch message {
                     case .string(let text):
-                        if let digest = HBusStateDigestEvent.parse(from: text) {
+                        if let digest = self.parseDigest(text) {
                             self.onStateDigest?(digest)
                         }
                     case .data(let data):
                         if let text = String(data: data, encoding: .utf8),
-                           let digest = HBusStateDigestEvent.parse(from: text) {
+                           let digest = self.parseDigest(text) {
                             self.onStateDigest?(digest)
                         }
                     @unknown default:
@@ -374,6 +415,10 @@ public final class HBusWebSocketClient {
                 }
             }
         }
+    }
+
+    private func parseDigest(_ text: String) -> HBusStateDigestEvent? {
+        isHarmonyNg ? HarmonyNg.stateEvent(from: text) : HBusStateDigestEvent.parse(from: text)
     }
 
     private func nextRequestId() -> String {

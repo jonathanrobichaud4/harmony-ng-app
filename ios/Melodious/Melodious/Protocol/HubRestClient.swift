@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct HubApiError: Error, LocalizedError, Equatable, Sendable {
     public let message: String
@@ -17,9 +20,12 @@ public struct HubApiError: Error, LocalizedError, Equatable, Sendable {
 }
 
 /// Native `URLSession` REST client for `codex_webui` (`:8080`) and `tools/webui-sim` (`:8787`).
+/// For a Harmony-NG hub (`endpoint.isHarmonyNg`) each call goes to `HarmonyNgRestClient`
+/// (`hub_daemon` on `:8089`) instead.
 public final class HubRestClient: Sendable {
     private let session: URLSession
     private let probeSession: URLSession
+    private var ng: HarmonyNgRestClient { HarmonyNgRestClient(session: session, probeSession: probeSession) }
 
     public init(session: URLSession? = nil, probeSession: URLSession? = nil) {
         if let session = session {
@@ -45,24 +51,32 @@ public final class HubRestClient: Sendable {
 
     /// `GET /api/version`: fetches Melodious version and supported feature flags.
     public func getVersion(endpoint: HubEndpoint, isProbe: Bool = false) async throws -> HubVersionInfo {
+        if endpoint.isHarmonyNg {
+            let status = try await ng.systemStatus(endpoint, useProbe: isProbe)
+            let version = status.firmware.replacingOccurrences(of: "Harmony-NG ", with: "")
+            return HubVersionInfo(product: "harmony-ng", version: version, api: 2)
+        }
         let data = try await getRawData(endpoint: endpoint, path: "/api/version", useProbeSession: isProbe)
         return try HubConfigParser.parseVersion(data: data)
     }
 
     /// `GET /api/system-status`: fetches firmware and system status summary.
     public func getSystemStatus(endpoint: HubEndpoint, isProbe: Bool = false) async throws -> HubSystemStatus {
+        if endpoint.isHarmonyNg { return try await ng.systemStatus(endpoint, useProbe: isProbe) }
         let data = try await getRawData(endpoint: endpoint, path: "/api/system-status", useProbeSession: isProbe)
         return try HubConfigParser.parseSystemStatus(data: data)
     }
 
     /// `GET /api/activity-config`: fetches activities, devices, button maps, and revision.
     public func getActivityConfig(endpoint: HubEndpoint) async throws -> HubConfigSnapshot {
+        if endpoint.isHarmonyNg { return try await ng.config(endpoint) }
         let data = try await getRawData(endpoint: endpoint, path: "/api/activity-config")
         return try HubConfigParser.parseActivityConfig(data: data)
     }
 
     /// `GET /api/activity-state`: returns the running activity ID (`"-1"` when everything is off).
     public func getActivityState(endpoint: HubEndpoint) async throws -> String {
+        if endpoint.isHarmonyNg { return try await ng.activityState(endpoint).activityId }
         let data = try await getRawData(endpoint: endpoint, path: "/api/activity-state")
         let text = String(data: data, encoding: .utf8) ?? ""
         let actId = HubStateExtractor.extractCurrentActivityId(text)
@@ -74,6 +88,17 @@ public final class HubRestClient: Sendable {
 
     /// `GET /api/state?version=<lastVersion>`: lightweight state digest poll.
     public func pollStateDigest(endpoint: HubEndpoint, lastVersion: String?) async throws -> HubStatePoll {
+        if endpoint.isHarmonyNg {
+            let state = try await ng.activityState(endpoint)
+            let version = HarmonyNg.stateVersion(activityId: state.activityId, state: state.state, queued: state.queued)
+            let changed = version != lastVersion
+            return HubStatePoll(
+                changed: changed,
+                version: version,
+                activityId: changed ? state.activityId : nil,
+                activityStatus: changed ? state.state : nil
+            )
+        }
         var path = "/api/state"
         if let v = lastVersion, !v.isEmpty {
             let encoded = v.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? v
@@ -110,6 +135,7 @@ public final class HubRestClient: Sendable {
 
     /// `POST /api/activity-run`: starts an activity or powers off (`activityId == "-1"`).
     public func runActivity(endpoint: HubEndpoint, activityId: String) async throws {
+        if endpoint.isHarmonyNg { return try await ng.startActivity(endpoint, activityId: activityId) }
         _ = try await postForm(
             endpoint: endpoint,
             path: "/api/activity-run",
@@ -132,6 +158,9 @@ public final class HubRestClient: Sendable {
         status: String? = nil,
         holdId: String? = nil
     ) async throws {
+        if endpoint.isHarmonyNg {
+            return try await ng.send(endpoint, deviceId: deviceId, command: command, status: status)
+        }
         var fields: [(String, String)] = [
             ("deviceId", deviceId),
             ("command", command)
@@ -153,7 +182,7 @@ public final class HubRestClient: Sendable {
 
     /// Queries the stock HBus HTTP port (`:8088`) for `setup.account?getProvisionInfo` to read `activeRemoteId`.
     public func fetchHubId(endpoint: HubEndpoint) async -> String? {
-        guard !endpoint.isSimulated,
+        guard !endpoint.isSimulated, !endpoint.isHarmonyNg,
               let url = URL(string: "http://\(endpoint.host):\(endpoint.hbusPort)/") else {
             return nil
         }
@@ -176,8 +205,29 @@ public final class HubRestClient: Sendable {
         return activeRemoteId
     }
 
+    /// Whether the candidate's host runs Harmony-NG: asks `/health` on its port when that isn't
+    /// Melodious' 8080 (or the simulator's 8787), and on 8089. The endpoint to use, or nil.
+    public func detectHarmonyNg(_ candidate: HubEndpoint) async -> HubEndpoint? {
+        var ports: [Int] = []
+        for port in [candidate.webUiPort, HarmonyNg.port] where port != 8080 && port != 8787 && !ports.contains(port) {
+            ports.append(port)
+        }
+        for port in ports {
+            if let ep = await ng.probe(candidate, port: port) { return ep }
+        }
+        return nil
+    }
+
     /// Probes a candidate endpoint via `GET /api/version` (and optional `/api/system-status`) for subnet discovery.
+    /// A host that isn't a Melodious hub is asked whether it runs Harmony-NG.
     public func probeEndpoint(_ candidate: HubEndpoint) async -> HubEndpoint? {
+        if candidate.isHarmonyNg { return await ng.probe(candidate, port: candidate.webUiPort) }
+        if let melodious = await probeMelodious(candidate) { return melodious }
+        guard !candidate.isSimulated, candidate.webUiPort != 8787 else { return nil }
+        return await detectHarmonyNg(candidate)
+    }
+
+    private func probeMelodious(_ candidate: HubEndpoint) async -> HubEndpoint? {
         do {
             let versionInfo = try await getVersion(endpoint: candidate, isProbe: true)
             let sysStatus = try? await getSystemStatus(endpoint: candidate, isProbe: true)
@@ -206,6 +256,7 @@ public final class HubRestClient: Sendable {
     /// `GET /api/remote-images/image?name=`: an activity's own icon as PNG data,
     /// or nil when the hub doesn't hold it or can't be reached. docs/REMOTE_IMAGES.md
     public func getRemoteImage(endpoint: HubEndpoint, name: String) async -> Data? {
+        if endpoint.isHarmonyNg { return nil }
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
         guard (1...96).contains(name.count), name.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         guard let data = try? await getRawData(endpoint: endpoint, path: "/api/remote-images/image?name=\(name)") else {

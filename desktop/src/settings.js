@@ -84,6 +84,11 @@ function writeFileAtomic600(filePath, data) {
   fs.renameSync(tmpPath, filePath);
 }
 
+/** "harmony-ng" for a hub running the Harmony-NG firmware; "" (Melodious) otherwise. */
+function normalizeHubKind(value) {
+  return value === "harmony-ng" ? "harmony-ng" : "";
+}
+
 function publicHub(hub) {
   return {
     id: hub.id,
@@ -91,6 +96,7 @@ function publicHub(hub) {
     port: hub.port,
     name: hub.name,
     ...(hub.hubId ? { hubId: hub.hubId } : {}),
+    ...(hub.kind ? { kind: hub.kind } : {}),
   };
 }
 
@@ -121,12 +127,14 @@ function createSettingsStore({ dir, safeStorage = null, env = process.env } = {}
     } catch {
       name = "";
     }
+    const kind = normalizeHubKind(raw.kind);
     return {
       id: typeof raw.id === "string" && raw.id ? raw.id : "",
       host,
       port,
       name,
       ...(hubId ? { hubId } : {}),
+      ...(kind ? { kind } : {}),
     };
   }
 
@@ -341,6 +349,7 @@ function createSettingsStore({ dir, safeStorage = null, env = process.env } = {}
     hubId = "",
     id = "",
     activate = true,
+    kind,
   } = {}) {
     const cleanHost = normalizeHost(host);
     if (!cleanHost) throw new Error("Hub host is required");
@@ -364,6 +373,11 @@ function createSettingsStore({ dir, safeStorage = null, env = process.env } = {}
       existing.host = cleanHost;
       existing.port = cleanPort;
       if (cleanHubId) existing.hubId = cleanHubId;
+      // Only a caller that knows the firmware (a probe) changes the kind.
+      if (kind !== undefined) {
+        if (normalizeHubKind(kind)) existing.kind = normalizeHubKind(kind);
+        else delete existing.kind;
+      }
       if (name) {
         existing.name = uniqueNameFor(state, name, existing.id);
       }
@@ -383,6 +397,7 @@ function createSettingsStore({ dir, safeStorage = null, env = process.env } = {}
         port: cleanPort,
         name: finalName,
         ...(cleanHubId ? { hubId: cleanHubId } : {}),
+        ...(normalizeHubKind(kind) ? { kind: normalizeHubKind(kind) } : {}),
       });
       index = state.hubs.length - 1;
     }
@@ -795,6 +810,7 @@ module.exports = {
   normalizePort,
   normalizeClientId,
   normalizeHubId,
+  normalizeHubKind,
   basicAuthHeader,
   createSettingsStore,
 };

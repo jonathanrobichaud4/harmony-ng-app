@@ -428,6 +428,22 @@ function forwardToHub({
   })();
 }
 
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+/** A page that moves the window to a Harmony-NG hub's console (no script: a meta refresh). */
+function harmonyNgRedirectPage(consoleUrl) {
+  const url = escapeHtml(consoleUrl);
+  return (
+    "<!doctype html><html><head><meta charset=\"utf-8\">" +
+    `<meta http-equiv="refresh" content="0;url=${url}">` +
+    "<title>Melodious</title></head><body>" +
+    `<p>Opening the Harmony-NG hub's console at <a href="${url}">${url}</a>…</p>` +
+    "<p>Settings and the hub list are in the app menu.</p></body></html>"
+  );
+}
+
 function createSchemeHandler({
   shellDir,
   connectDir = null,
@@ -439,6 +455,7 @@ function createSchemeHandler({
   requestImpl = http.request,
   onHubAuthRequired,
   onHubUnreachable,
+  getHarmonyNgConsoleUrl = () => null,
 } = {}) {
   const bundle = loadShellBundle(shellDir, connectDir);
 
@@ -457,6 +474,25 @@ function createSchemeHandler({
     const useConnectBundle =
       bundle.connectBundle &&
       (mode === "connect" || mode === "settings" || mode === "wizard");
+
+    // A Harmony-NG hub speaks its own API, which the Melodious shell doesn't:
+    // the window shows the hub's own web console instead (docs/HARMONY_NG.md).
+    const consoleUrl = useConnectBundle ? null : getHarmonyNgConsoleUrl();
+    if (
+      consoleUrl &&
+      (method === "GET" || method === "HEAD") &&
+      (pathname === "/" || pathname === "/index.html")
+    ) {
+      const html = harmonyNgRedirectPage(consoleUrl);
+      return new Response(method === "HEAD" ? null : html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Content-Security-Policy": "default-src 'none'",
+        },
+      });
+    }
 
     if (
       (method === "GET" || method === "HEAD") &&
@@ -521,4 +557,5 @@ module.exports = {
   buildForwardRequestHeaders,
   filterForwardResponseHeaders,
   createSchemeHandler,
+  harmonyNgRedirectPage,
 };

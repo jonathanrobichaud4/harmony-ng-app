@@ -6,6 +6,19 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 /**
+ * Which firmware a hub runs, and so which API the app speaks to it.
+ *
+ * [MELODIOUS]: Melodious beside Logitech's firmware (`codex_webui` on 8080, HBus on 8088).
+ * [HARMONY_NG]: the Harmony-NG replacement firmware (`hub_daemon`, REST and `/ws` on 8089),
+ * see docs/HARMONY_NG.md.
+ */
+@Serializable
+enum class HubKind {
+    @SerialName("melodious") MELODIOUS,
+    @SerialName("harmony-ng") HARMONY_NG,
+}
+
+/**
  * Discovered or configured hub endpoint on the LAN.
  */
 @Serializable
@@ -18,7 +31,10 @@ data class HubEndpoint(
     val firmware: String = "",
     val isSimulated: Boolean = false,
     val basicAuthHeader: String? = null,
+    /** Saved hubs from before Harmony-NG support have no kind: they are Melodious hubs. */
+    val kind: HubKind = HubKind.MELODIOUS,
 ) {
+    val isHarmonyNg: Boolean get() = kind == HubKind.HARMONY_NG
     val baseUrl: String get() = "http://$host:$webUiPort"
     val hbusWsUrl: String
         get() = if (hubId.isNotBlank()) {
@@ -53,6 +69,8 @@ fun HubEndpoint.withSavedHubSettings(saved: HubEndpoint?): HubEndpoint {
         webUiPort = if (host == saved.host) saved.webUiPort else webUiPort,
         hubId = saved.hubId.ifBlank { hubId },
         basicAuthHeader = saved.basicAuthHeader,
+        // A hub detected as Harmony-NG stays one; otherwise the saved kind wins.
+        kind = if (kind == HubKind.HARMONY_NG) kind else saved.kind,
     )
 }
 

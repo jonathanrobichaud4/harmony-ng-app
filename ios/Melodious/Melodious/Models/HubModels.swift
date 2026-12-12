@@ -1,5 +1,13 @@
 import Foundation
 
+/// Which firmware a hub runs, and so which API the app speaks to it: Melodious beside Logitech's
+/// firmware (`:8080` and HBus on `:8088`), or the Harmony-NG replacement firmware (REST and
+/// `/ws` on `:8089`, docs/HARMONY_NG.md).
+public enum HubKind: String, Codable, Equatable, Hashable, Sendable {
+    case melodious
+    case harmonyNg = "harmony-ng"
+}
+
 /// Discovered or user-configured Harmony Hub endpoint on the local network.
 public struct HubEndpoint: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String { "\(host):\(webUiPort)" }
@@ -13,6 +21,10 @@ public struct HubEndpoint: Codable, Equatable, Hashable, Identifiable, Sendable 
     public var features: [String]
     public var isSimulated: Bool
     public var basicAuthHeader: String?
+    /// Nil for hubs saved before Harmony-NG support: those are Melodious hubs.
+    public var kind: HubKind?
+
+    public var isHarmonyNg: Bool { kind == .harmonyNg }
 
     public init(
         name: String,
@@ -24,8 +36,10 @@ public struct HubEndpoint: Codable, Equatable, Hashable, Identifiable, Sendable 
         melodiousVersion: String = "",
         features: [String] = [],
         isSimulated: Bool = false,
-        basicAuthHeader: String? = nil
+        basicAuthHeader: String? = nil,
+        kind: HubKind? = nil
     ) {
+        self.kind = kind
         self.name = name
         self.host = host
         self.webUiPort = webUiPort

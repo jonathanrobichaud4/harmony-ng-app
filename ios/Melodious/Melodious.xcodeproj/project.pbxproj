@@ -12,6 +12,7 @@
 		A10000030000000000000001 /* RemoteKeyMapping.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000030000000000000001 /* RemoteKeyMapping.swift */; };
 		A10000040000000000000001 /* HubRestClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000040000000000000001 /* HubRestClient.swift */; };
 		A10000050000000000000001 /* HBusWebSocketClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000050000000000000001 /* HBusWebSocketClient.swift */; };
+		A10000400000000000000001 /* HarmonyNg.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000400000000000000001 /* HarmonyNg.swift */; };
 		A10000060000000000000001 /* SubnetScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000060000000000000001 /* SubnetScanner.swift */; };
 		A10000070000000000000001 /* SavedHubStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000070000000000000001 /* SavedHubStore.swift */; };
 		A10000080000000000000001 /* HubViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000080000000000000001 /* HubViewModel.swift */; };
@@ -28,6 +29,7 @@
 		A10000220000000000000001 /* SubnetScannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000220000000000000001 /* SubnetScannerTests.swift */; };
 		A10000230000000000000001 /* HubJsonParsingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000230000000000000001 /* HubJsonParsingTests.swift */; };
 		A10000240000000000000001 /* RemoteKeyMappingAndHBusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000240000000000000001 /* RemoteKeyMappingAndHBusTests.swift */; };
+		A10000410000000000000001 /* HarmonyNgTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000410000000000000001 /* HarmonyNgTests.swift */; };
 		A10000250000000000000001 /* XCTestSupportShim.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000250000000000000001 /* XCTestSupportShim.swift */; };
 /* End PBXBuildFile section */
 
@@ -47,6 +49,7 @@
 		A20000030000000000000001 /* RemoteKeyMapping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyMapping.swift; sourceTree = "<group>"; };
 		A20000040000000000000001 /* HubRestClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubRestClient.swift; sourceTree = "<group>"; };
 		A20000050000000000000001 /* HBusWebSocketClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HBusWebSocketClient.swift; sourceTree = "<group>"; };
+		A20000400000000000000001 /* HarmonyNg.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarmonyNg.swift; sourceTree = "<group>"; };
 		A20000060000000000000001 /* SubnetScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubnetScanner.swift; sourceTree = "<group>"; };
 		A20000070000000000000001 /* SavedHubStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedHubStore.swift; sourceTree = "<group>"; };
 		A20000080000000000000001 /* HubViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubViewModel.swift; sourceTree = "<group>"; };
@@ -64,6 +67,7 @@
 		A20000220000000000000001 /* SubnetScannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubnetScannerTests.swift; sourceTree = "<group>"; };
 		A20000230000000000000001 /* HubJsonParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubJsonParsingTests.swift; sourceTree = "<group>"; };
 		A20000240000000000000001 /* RemoteKeyMappingAndHBusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteKeyMappingAndHBusTests.swift; sourceTree = "<group>"; };
+		A20000410000000000000001 /* HarmonyNgTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HarmonyNgTests.swift; sourceTree = "<group>"; };
 		A20000250000000000000001 /* XCTestSupportShim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XCTestSupportShim.swift; sourceTree = "<group>"; };
 		A20000310000000000000001 /* Melodious.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Melodious.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A20000320000000000000001 /* MelodiousTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MelodiousTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -124,6 +128,7 @@
 			children = (
 				A20000040000000000000001 /* HubRestClient.swift */,
 				A20000050000000000000001 /* HBusWebSocketClient.swift */,
+				A20000400000000000000001 /* HarmonyNg.swift */,
 				A20000060000000000000001 /* SubnetScanner.swift */,
 				A20000070000000000000001 /* SavedHubStore.swift */,
 			);
@@ -160,6 +165,7 @@
 				A20000220000000000000001 /* SubnetScannerTests.swift */,
 				A20000230000000000000001 /* HubJsonParsingTests.swift */,
 				A20000240000000000000001 /* RemoteKeyMappingAndHBusTests.swift */,
+				A20000410000000000000001 /* HarmonyNgTests.swift */,
 				A20000250000000000000001 /* XCTestSupportShim.swift */,
 			);
 			path = MelodiousTests;
@@ -270,6 +276,7 @@
 				A10000030000000000000001 /* RemoteKeyMapping.swift in Sources */,
 				A10000040000000000000001 /* HubRestClient.swift in Sources */,
 				A10000050000000000000001 /* HBusWebSocketClient.swift in Sources */,
+				A10000400000000000000001 /* HarmonyNg.swift in Sources */,
 				A10000060000000000000001 /* SubnetScanner.swift in Sources */,
 				A10000070000000000000001 /* SavedHubStore.swift in Sources */,
 				A10000080000000000000001 /* HubViewModel.swift in Sources */,
@@ -292,6 +299,7 @@
 				A10000220000000000000001 /* SubnetScannerTests.swift in Sources */,
 				A10000230000000000000001 /* HubJsonParsingTests.swift in Sources */,
 				A10000240000000000000001 /* RemoteKeyMappingAndHBusTests.swift in Sources */,
+				A10000410000000000000001 /* HarmonyNgTests.swift in Sources */,
 				A10000250000000000000001 /* XCTestSupportShim.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

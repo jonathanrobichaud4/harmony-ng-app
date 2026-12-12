@@ -1,5 +1,6 @@
 package app.melodious.protocol.hbus
 
+import app.melodious.protocol.harmonyng.HarmonyNgFrames
 import app.melodious.protocol.model.HubEndpoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -37,6 +38,11 @@ import java.util.concurrent.atomic.AtomicInteger
  *    frames over a single persistent socket without fork overhead.
  * 2. **Instant State Push**: When a household member presses an activity button on the physical universal remote
  *    handset, the hub pushes `connect.stateDigest?notify` immediately.
+ *
+ * For a Harmony-NG hub ([HubEndpoint.isHarmonyNg]) the same calls go to its own WebSocket
+ * (`ws://<hub-ip>:8089/ws`, harmony-ng docs/API.md section 10) through [HarmonyNgFrames]: held
+ * keys as `send_command` press/hold/release, activity and sleep timer pushes as state events,
+ * and the two engine requests the app makes (sleep timer, Help) as their Harmony-NG equivalents.
  */
 class HBusWebSocketClient(
     private val scope: CoroutineScope,
@@ -70,11 +76,22 @@ class HBusWebSocketClient(
     private val _stateEvents = MutableSharedFlow<StateDigestEvent>(extraBufferCapacity = 16)
     val stateEvents: SharedFlow<StateDigestEvent> = _stateEvents.asSharedFlow()
 
+    /** The hub's configuration changed (Harmony-NG pushes this; reload it). */
+    private val _configChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+    val configChanged: SharedFlow<Unit> = _configChanged.asSharedFlow()
+
+    /** Set while connected to a Harmony-NG hub. */
+    private var ngEndpoint: HubEndpoint? = null
+    private var ngActivityId: String = "-1"
+    private var ngActivityState: Int = 0
+    private val ngReplies = java.util.concurrent.ConcurrentHashMap<Int, kotlinx.coroutines.CompletableDeferred<JsonObject>>()
+
     /**
      * The stock HBus socket only accepts connections that name the hub's `activeRemoteId`.
      * The hub answers `setup.account?getProvisionInfo` over plain HTTP on the same port.
      */
     suspend fun fetchHubId(endpoint: HubEndpoint): String? = withContext(Dispatchers.IO) {
+        if (endpoint.isHarmonyNg) return@withContext null
         runCatching {
             val body = """{"id":1,"cmd":"setup.account?getProvisionInfo","params":{}}"""
                 .toRequestBody("application/json".toMediaType())
@@ -100,6 +117,10 @@ class HBusWebSocketClient(
             return
         }
         _connectionState.value = ConnectionState.Connecting(endpoint)
+        if (endpoint.isHarmonyNg) {
+            connectHarmonyNg(endpoint)
+            return
+        }
         val request = Request.Builder()
             .url(endpoint.hbusWsUrl)
             .header("Origin", "http://sl.dhg.myharmony.com")
@@ -135,10 +156,101 @@ class HBusWebSocketClient(
         stopButtonHold()
         webSocket?.close(1000, "Client closing")
         webSocket = null
+        ngEndpoint = null
+        ngReplies.values.forEach { it.cancel() }
+        ngReplies.clear()
         _connectionState.value = ConnectionState.Disconnected
     }
 
-    fun requestStateDigest(): Boolean = sendHBusCommand(
+    /** No `Origin` header: the hub refuses other web sites' origins, and a native client sends none. */
+    private fun connectHarmonyNg(endpoint: HubEndpoint) {
+        ngEndpoint = endpoint
+        val builder = Request.Builder().url(HarmonyNgFrames.wsUrl(endpoint.host, endpoint.webUiPort))
+        endpoint.basicAuthHeader?.let { builder.header("Authorization", it) }
+        webSocket = httpClient.newWebSocket(builder.build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (webSocket !== this@HBusWebSocketClient.webSocket) return
+                _connectionState.value = ConnectionState.Connected(endpoint)
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== this@HBusWebSocketClient.webSocket) return
+                handleHarmonyNgFrame(text)
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (webSocket !== this@HBusWebSocketClient.webSocket) return
+                stopButtonHold()
+                val why = if (response?.code == 401) "The hub needs a user name and password" else t.message
+                _connectionState.value = ConnectionState.Error(why ?: "Harmony-NG WebSocket failure")
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== this@HBusWebSocketClient.webSocket) return
+                _connectionState.value = ConnectionState.Error("Hub closed the connection ($code)")
+            }
+        })
+    }
+
+    private fun handleHarmonyNgFrame(text: String) {
+        for (event in HarmonyNgFrames.parse(text)) {
+            when (event) {
+                is HarmonyNgFrames.Event.Reply -> ngReplies[event.msgId]?.complete(event.body)
+                is HarmonyNgFrames.Event.ActivityState -> {
+                    ngActivityId = event.activityId
+                    ngActivityState = event.state
+                    _stateEvents.tryEmit(StateDigestEvent(event.activityId, event.state, null))
+                }
+                is HarmonyNgFrames.Event.SleepTimer ->
+                    _stateEvents.tryEmit(StateDigestEvent(ngActivityId, ngActivityState, null, event.timer))
+                is HarmonyNgFrames.Event.ConfigChanged -> _configChanged.tryEmit(Unit)
+            }
+        }
+    }
+
+    private suspend fun ngRequest(frame: (Int) -> String, timeoutMs: Long): JsonObject? {
+        val ws = webSocket ?: return null
+        val id = requestIdSeq.incrementAndGet()
+        val reply = kotlinx.coroutines.CompletableDeferred<JsonObject>()
+        ngReplies[id] = reply
+        return try {
+            if (!ws.send(frame(id))) null else kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { reply.await() }
+        } finally {
+            ngReplies.remove(id)
+        }
+    }
+
+    /** The stock engine requests the app makes, done the Harmony-NG way. */
+    private suspend fun harmonyNgRequest(endpoint: HubEndpoint, cmd: String, params: JsonObject, timeoutMs: Long): JsonObject? =
+        when (cmd) {
+            "harmony.engine?helpdiscretes" -> {
+                val activity = (params["activityId"] as? JsonPrimitive)?.content
+                val fields = if (activity.isNullOrBlank() || activity == "-1") emptyMap() else mapOf("activity" to JsonPrimitive(activity))
+                ngRequest({ id -> HarmonyNgFrames.actionFrame("activity_help", id, fields) }, timeoutMs)
+                    ?.let(HarmonyNgFrames::hbusReplyFromAck)
+            }
+            "harmony.engine?setsleeptimer" -> withContext(Dispatchers.IO) {
+                val seconds = (params["interval"] as? JsonPrimitive)?.intOrNull ?: -1
+                val body = JsonObject(mapOf("minutes" to JsonPrimitive(HarmonyNgFrames.sleepMinutes(seconds)))).toString()
+                val req = Request.Builder()
+                    .url("${endpoint.baseUrl}/api/sleep-timer")
+                    .post(body.toRequestBody("application/json".toMediaType()))
+                endpoint.basicAuthHeader?.let { req.header("Authorization", it) }
+                runCatching {
+                    httpClient.newCall(req.build()).execute().use { r ->
+                        val text = r.body?.string().orEmpty()
+                        val error = runCatching { (Json.parseToJsonElement(text) as? JsonObject)?.get("error") as? JsonPrimitive }
+                            .getOrNull()?.content
+                        HarmonyNgFrames.hbusReplyFromRest(r.isSuccessful, error ?: if (r.isSuccessful) null else "hub error ${r.code}")
+                    }
+                }.getOrNull()
+            }
+            else -> null
+        }
+
+    fun requestStateDigest(): Boolean = if (ngEndpoint != null) {
+        webSocket?.send(HarmonyNgFrames.actionFrame("get_state", requestIdSeq.incrementAndGet())) ?: false
+    } else sendHBusCommand(
         cmd = "connect.statedigest?get",
         params = JsonObject(mapOf("format" to JsonPrimitive("json"))),
     )
@@ -149,6 +261,16 @@ class HBusWebSocketClient(
      */
     fun startButtonHold(deviceId: String, commandName: String) {
         stopButtonHold()
+        if (ngEndpoint != null) {
+            sendNgHold(deviceId, commandName, "press")
+            activeHoldJob = scope.launch {
+                while (isActive) {
+                    delay(200)
+                    sendNgHold(deviceId, commandName, "hold")
+                }
+            }
+            return
+        }
         val actionJson = """{"command":"$commandName","type":"IRCommand","deviceId":"$deviceId"}"""
         sendButtonFrame(actionJson, status = "press")
 
@@ -163,11 +285,18 @@ class HBusWebSocketClient(
     fun stopButtonHold(deviceId: String? = null, commandName: String? = null) {
         activeHoldJob?.cancel()
         activeHoldJob = null
+        if (ngEndpoint != null) {
+            if (deviceId != null && commandName != null) sendNgHold(deviceId, commandName, "release")
+            return
+        }
         if (deviceId != null && commandName != null) {
             val actionJson = """{"command":"$commandName","type":"IRCommand","deviceId":"$deviceId"}"""
             sendButtonFrame(actionJson, status = "release")
         }
     }
+
+    private fun sendNgHold(deviceId: String, commandName: String, status: String): Boolean =
+        webSocket?.send(HarmonyNgFrames.holdFrame(deviceId, commandName, status, requestIdSeq.incrementAndGet())) ?: false
 
     private fun sendButtonFrame(actionJson: String, status: String): Boolean {
         val params = JsonObject(
@@ -187,6 +316,7 @@ class HBusWebSocketClient(
      * socket is down or the hub doesn't answer in time.
      */
     suspend fun request(cmd: String, params: JsonObject = JsonObject(emptyMap()), timeoutMs: Long = 8_000): JsonObject? {
+        ngEndpoint?.let { return harmonyNgRequest(it, cmd, params, timeoutMs) }
         val id = requestIdSeq.incrementAndGet().toString()
         val reply = kotlinx.coroutines.CompletableDeferred<JsonObject>()
         pendingReplies[id] = reply
